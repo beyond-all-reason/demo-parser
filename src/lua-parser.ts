@@ -10,14 +10,20 @@ export interface LuaData {
 
 export interface LuaHandler {
     name: string;
-    parseStartIndex: number;
-    validator: (buffer: Buffer, str: string, config: DemoParserConfig) => boolean;
+    luaMessageTypes?: string[];
+    luaMessageHasAuthToken?: boolean;
+    parseStartIndex?: number;
+    validator?: (buffer: Buffer, str: string, config: DemoParserConfig) => boolean;
     parser: (buffer: Buffer, str: string, config: DemoParserConfig) => any;
 }
+
+const LUA_MESSAGE_TYPE_SEPARATOR = ":";
+const LUA_MESSAGE_AUTH_TOKEN_LENGTH = 2;
 
 export class LuaParser {
     protected config: DemoParserConfig;
     protected luaHandlers: LuaHandler[] = [];
+    protected luaHandlersByMessageType: Map<string, LuaHandler> = new Map();
 
     constructor(config: DemoParserConfig) {
         this.config = config;
@@ -27,12 +33,21 @@ export class LuaParser {
         } else {
             this.luaHandlers = config.customLuaHandlers!;
         }
+
+        for (const handler of this.luaHandlers) {
+            for (const luaMessageType of handler.luaMessageTypes ?? []) {
+                this.luaHandlersByMessageType.set(luaMessageType, handler);
+            }
+        }
     }
 
     public parseLuaData(buffer: Buffer) : LuaData | string {
         const str = buffer.toString();
 
-        const handler = this.luaHandlers.find(handler => handler.validator(buffer, str, this.config));
+        const typeSeparatorIndex = str.indexOf(LUA_MESSAGE_TYPE_SEPARATOR);
+        const typeAndAuthToken = typeSeparatorIndex > 0 ? str.slice(0, typeSeparatorIndex) : "";
+        const messageTypeHandler = this.findLuaHandlerByMessageType(typeAndAuthToken);
+        const handler = messageTypeHandler ?? this.luaHandlers.find(handler => handler.validator?.(buffer, str, this.config));
 
         if (handler === undefined) {
             return str;
@@ -45,6 +60,10 @@ export class LuaParser {
         }
 
         try {
+            if (messageTypeHandler) {
+                const messagePayload = buffer.slice(Buffer.byteLength(typeAndAuthToken + LUA_MESSAGE_TYPE_SEPARATOR));
+                return { name, data: handler.parser(messagePayload, messagePayload.toString(), this.config) };
+            }
             const data = handler.parser(buffer.slice(handler.parseStartIndex), str.slice(handler.parseStartIndex), this.config);
             return { name, data };
         } catch (err) {
@@ -55,10 +74,17 @@ export class LuaParser {
             return str;
         }
     }
-}
 
-function removeSeparator(payload: string): string {
-    return payload.startsWith(":") ? payload.slice(1) : payload;
+    protected findLuaHandlerByMessageType(typeAndAuthToken: string): LuaHandler | undefined {
+        const handler = this.luaHandlersByMessageType.get(typeAndAuthToken);
+        if (handler && !handler.luaMessageHasAuthToken) {
+            return handler;
+        }
+
+        const luaMessageType = typeAndAuthToken.slice(0, -LUA_MESSAGE_AUTH_TOKEN_LENGTH);
+        const authTokenHandler = this.luaHandlersByMessageType.get(luaMessageType);
+        return authTokenHandler?.luaMessageHasAuthToken ? authTokenHandler : undefined;
+    }
 }
 
 export const standardLuaHandlers: LuaHandler[] = [
@@ -83,20 +109,22 @@ export const standardLuaHandlers: LuaHandler[] = [
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/fps_broadcast.lua#L37
         name: "FPS_BROADCAST",
-        parseStartIndex: 0,
+        luaMessageTypes: ["@"],
+        luaMessageHasAuthToken: true,
+        parseStartIndex: 3,
         validator: (buffer, str) => str[0] === "@",
         parser: (buffer, str) => {
-            const fps = Number(removeSeparator(str.slice(3)));
+            const fps = Number(str);
             return fps;
         }
     },
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/data_gpumem_broadcast.lua
         name: "GPU_MEMORY_BROADCAST",
-        parseStartIndex: "gpumem".length + 2,
-        validator: (buffer, str) => str.startsWith("gpumem"),
+        luaMessageTypes: ["gpumem"],
+        luaMessageHasAuthToken: true,
         parser: (buffer, str) => {
-            const percentUsed = Number(removeSeparator(str));
+            const percentUsed = Number(str);
             return percentUsed;
         }
     },
@@ -125,10 +153,11 @@ export const standardLuaHandlers: LuaHandler[] = [
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luaui/Widgets_BAR/gui_factionpicker.lua
         name: "FACTION_PICKER",
+        luaMessageTypes: ["changeStartUnit"],
         parseStartIndex: "changeStartUnit".length,
         validator: (buffer, str) => str.startsWith("changeStartUnit"),
         parser: (buffer, str, config) => {
-            const unitDefIndex = Number(removeSeparator(str));
+            const unitDefIndex = Number(str);
             if (!Number.isNaN(unitDefIndex)) {
                 const unitDefId = config.unitDefIds?.[unitDefIndex];
                 if (unitDefId === "corcom") {
@@ -192,6 +221,8 @@ export const standardLuaHandlers: LuaHandler[] = [
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/camera_lockcamera.lua
         name: "CAMERA_LOCKCAMERA",
+        luaMessageTypes: ["="],
+        luaMessageHasAuthToken: true,
         parseStartIndex: 3,
         validator: (buffer, str) => str[0] === "=",
         parser: (buffer, str) => {
@@ -200,7 +231,7 @@ export const standardLuaHandlers: LuaHandler[] = [
             const cameraId = bufferStream.readInt(1, true);
             const mode = bufferStream.readInt(1, true);
             //console.log(cameraId, mode);
-            return removeSeparator(str);
+            return str;
         }
     },
     {
@@ -216,6 +247,8 @@ export const standardLuaHandlers: LuaHandler[] = [
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/system_info.lua
         name: "SYSTEM_INFO",
+        luaMessageTypes: ["$y$"],
+        luaMessageHasAuthToken: true,
         parseStartIndex: 5,
         validator: (buffer, str) => str.substr(0, 3) === "$y$",
         parser: (buffer, str) => {
