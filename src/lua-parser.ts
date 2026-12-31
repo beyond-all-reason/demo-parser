@@ -57,6 +57,10 @@ export class LuaParser {
     }
 }
 
+function removeSeparator(payload: string): string {
+    return payload.startsWith(":") ? payload.slice(1) : payload;
+}
+
 export const standardLuaHandlers: LuaHandler[] = [
     {
         // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/cmd_mouse_pos_broadcast.lua#L80
@@ -82,8 +86,18 @@ export const standardLuaHandlers: LuaHandler[] = [
         parseStartIndex: 0,
         validator: (buffer, str) => str[0] === "@",
         parser: (buffer, str) => {
-            const fps = Number(str.slice(3));
+            const fps = Number(removeSeparator(str.slice(3)));
             return fps;
+        }
+    },
+    {
+        // https://github.com/beyond-all-reason/Beyond-All-Reason/blob/master/luarules/gadgets/data_gpumem_broadcast.lua
+        name: "GPU_MEMORY_BROADCAST",
+        parseStartIndex: "gpumem".length + 2,
+        validator: (buffer, str) => str.startsWith("gpumem"),
+        parser: (buffer, str) => {
+            const percentUsed = Number(removeSeparator(str));
+            return percentUsed;
         }
     },
     {
@@ -114,7 +128,7 @@ export const standardLuaHandlers: LuaHandler[] = [
         parseStartIndex: "changeStartUnit".length,
         validator: (buffer, str) => str.startsWith("changeStartUnit"),
         parser: (buffer, str, config) => {
-            const unitDefIndex = Number(str);
+            const unitDefIndex = Number(removeSeparator(str));
             if (!Number.isNaN(unitDefIndex)) {
                 const unitDefId = config.unitDefIds?.[unitDefIndex];
                 if (unitDefId === "corcom") {
@@ -186,7 +200,7 @@ export const standardLuaHandlers: LuaHandler[] = [
             const cameraId = bufferStream.readInt(1, true);
             const mode = bufferStream.readInt(1, true);
             //console.log(cameraId, mode);
-            return str;
+            return removeSeparator(str);
         }
     },
     {

@@ -53,6 +53,7 @@ const defaultConfig: Partial<DemoParserConfig> = {
     excludeLuaHandlers: [
         "MOUSE_POS_BROADCAST",
         "FPS_BROADCAST",
+        "GPU_MEMORY_BROADCAST",
         "CAMERA_LOCKCAMERA",
         "ACTIVITY_BROADCAST",
         "GAME_END",
